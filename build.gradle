@@ -18,6 +18,11 @@ apply plugin: "com.jfrog.artifactory"
 
 version = releaseVersion
 
+java {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+}
+
 def dockerUrl = project.findProperty("docker_url") ?: System.getProperty("docker_url") ?: System.getenv("docker_url")
 def dockerPrivateRegistry = project.findProperty("docker_private_registry") ?: System.getProperty("docker_private_registry") ?: System.getenv("docker_private_registry")
 def dockerPrivateRegistryUsername = project.findProperty("docker_private_registry_username") ?: System.getProperty("docker_private_registry_username") ?: System.getenv("docker_private_registry_username")
