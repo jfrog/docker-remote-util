@@ -18,10 +18,10 @@ apply plugin: "com.jfrog.artifactory"
 
 version = releaseVersion
 
-def dockerUrl = project.hasProperty("docker_url") ? docker_url : System.getenv("docker_url")
-def dockerPrivateRegistry = project.hasProperty("docker_private_registry") ? docker_private_registry : System.getenv("docker_private_registry")
-def dockerPrivateRegistryUsername = project.hasProperty("docker_private_registry_username") ? docker_private_registry_username : System.getenv("docker_private_registry_username")
-def dockerPrivateRegistryPassword = project.hasProperty("docker_private_registry_password") ? docker_private_registry_password : System.getenv("docker_private_registry_password")
+def dockerUrl = project.findProperty("docker_url") ?: System.getProperty("docker_url") ?: System.getenv("docker_url")
+def dockerPrivateRegistry = project.findProperty("docker_private_registry") ?: System.getProperty("docker_private_registry") ?: System.getenv("docker_private_registry")
+def dockerPrivateRegistryUsername = project.findProperty("docker_private_registry_username") ?: System.getProperty("docker_private_registry_username") ?: System.getenv("docker_private_registry_username")
+def dockerPrivateRegistryPassword = project.findProperty("docker_private_registry_password") ?: System.getProperty("docker_private_registry_password") ?: System.getenv("docker_private_registry_password")
 
 repositories {
     mavenLocal()
@@ -32,6 +32,7 @@ repositories {
 }
 
 test {
+    useJUnitPlatform()
     systemProperty "docker_url", dockerUrl
     systemProperty "docker_private_registry", dockerPrivateRegistry
     systemProperty "docker_private_registry_username", dockerPrivateRegistryUsername

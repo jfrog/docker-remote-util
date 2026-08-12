@@ -17,7 +17,7 @@
 package org.jfrog.util.docker
 
 import org.apache.http.client.HttpResponseException
-import groovyx.net.http.*
+import org.jfrog.util.docker.http.ContentType
 
 
 /**
@@ -150,7 +150,7 @@ class DockerImage {
             this.inspect()
             return true
         } catch (HttpResponseException hre) {
-            if ( hre.response.getStatus() == 404) {
+            if (hre.statusCode == 404) {
                 return false
             } else {
                 throw hre
