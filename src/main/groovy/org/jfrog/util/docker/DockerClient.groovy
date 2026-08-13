@@ -17,11 +17,11 @@
 package org.jfrog.util.docker
 
 import groovy.json.JsonSlurper
-import groovyx.net.http.*
-import org.apache.http.HttpResponse
 import org.jfrog.util.docker.configurations.DockerFileBuilder
 import org.jfrog.util.docker.filters.ContainerFilter
-import org.jfrog.util.docker.utils.RESTClientExt
+import org.jfrog.util.docker.http.ContentType
+import org.jfrog.util.docker.http.DockerHttpClient
+import org.jfrog.util.docker.http.DockerHttpResponse
 import org.jfrog.util.docker.utils.TarArchive
 
 /**
@@ -30,7 +30,7 @@ import org.jfrog.util.docker.utils.TarArchive
 class DockerClient {
 
     def url
-    RESTClientExt client
+    DockerHttpClient client
     Map<String, Set<DockerImage>> images
     boolean isKeepAlive = true
 
@@ -45,7 +45,7 @@ class DockerClient {
             throw new NullPointerException("docker url cannot be null")
         }
         this.url = url
-        client = new RESTClientExt(this.url)
+        client = new DockerHttpClient(this.url)
         apiVersion = version().ApiVersion
         images = [:]
 
@@ -192,9 +192,7 @@ class DockerClient {
     }
 
     protected InputStream getInputStream(String path, Map query = [:]) {
-        // Otherwise when we leave the response.success block, ensureConsumed will be called to close the stream
-        def ret = client.get([path: cleanPath(path), query: query, contentType: ContentType.BINARY])
-        return ret.data
+        return client.getInputStream(cleanPath(path), query)
     }
 
     def <T> T get(String path, ContentType responseContentType = ContentType.ANY, Map query = [:],
@@ -204,134 +202,79 @@ class DockerClient {
 
     def <T> T get(String path, Map query, ContentType responseContentType = ContentType.ANY,
                   def responseClass = null, Map headers = null) {
-        rest(Method.GET, path, query, responseContentType, responseClass, ContentType.ANY, null, headers)
+        rest('GET', path, query, responseContentType, responseClass, ContentType.ANY, null, headers)
     }
 
     def <T> T delete(String path, Map query = null, ContentType responseContentType = ContentType.ANY,
                      def responseClass = null, Map addlHeaders = null) {
-        rest(Method.DELETE, path, query, responseContentType, responseClass, ContentType.TEXT, null, addlHeaders)
+        rest('DELETE', path, query, responseContentType, responseClass, ContentType.TEXT, null, addlHeaders)
     }
 
     def <T> T post(String path, Map query = null, ContentType responseContentType = ContentType.ANY,
                    def responseClass = null, ContentType requestContentType = ContentType.JSON, requestBody = null, Map addlHeaders = null, long contentLength = -1) {
-        rest(Method.POST, path, query, responseContentType, responseClass, requestContentType, requestBody, addlHeaders, contentLength)
+        rest('POST', path, query, responseContentType, responseClass, requestContentType, requestBody, addlHeaders, contentLength)
     }
 
     def <T> T put(String path, Map query = null, ContentType responseContentType = ContentType.ANY,
                   def responseClass = null, ContentType requestContentType = ContentType.JSON, requestBody = null, Map addlHeaders = null, long contentLength = -1) {
-        rest(Method.PUT, path, query, responseContentType, responseClass, requestContentType, requestBody, addlHeaders, contentLength)
+        rest('PUT', path, query, responseContentType, responseClass, requestContentType, requestBody, addlHeaders, contentLength)
     }
 
     /**
-     *
-     * @param method
-     * @param path
-     * @param query
-     * @param responseType Header and parsing type for response
-     * @param responseClass If responseType is JSON, a class to have the object mapped to can be provided. Not necessarily a class, it could be a TypeReference, hence it's not the same as T
-     * @param requestContentType
-     * @param requestBody
-     * @param addlHeaders
-     * @return
+     * Binary archive helpers used by DockerContainer upload/download — returns DockerHttpResponse with stream data.
      */
-    private def <T> T rest(Method method, String path, Map query = null, responseType = ContentType.ANY,
-                           def responseClass, ContentType requestContentType = ContentType.JSON, requestBody = null, Map addlHeaders = null, long contentLength = -1) {
-        def originalParser
-        try {
-            // Let us send one thing to the server and parse it differently. But we have to careful to restore it.
-            originalParser = client.parser.getAt(responseType)
+    DockerHttpResponse putRaw(String path, Map query, Object body, ContentType requestContentType) {
+        Map headers = keepAliveHeaders()
+        return client.execute('PUT', cleanPath(path), query, ContentType.BINARY, requestContentType, body, headers, true)
+    }
 
-            // Change the JSON parser on the fly, not thread safe since the responseClass we're using is locked to this call's argument
-            if (responseClass == String) {
-                // They just want us to leave the response alone
-                client.parser.putAt(responseType, originalTextParser)
-            } else if (responseType == ContentType.JSON && responseClass) {
-                client.parser.putAt(ContentType.JSON) { HttpResponse resp ->
-                    InputStream is = resp.entity.content
-                    return objectMapper.readValue(is, responseClass) as T
-                }
-            }
+    DockerHttpResponse getRaw(String path, Map query) {
+        Map headers = keepAliveHeaders()
+        return client.execute('GET', cleanPath(path), query, ContentType.BINARY, ContentType.ANY, null, headers, true)
+    }
 
-            restWrapped(method, path, query, responseType, responseClass, requestContentType, requestBody, addlHeaders, contentLength)
-        } finally {
-            client.parser.putAt(responseType, originalParser)
-        }
+    DockerHttpResponse postRaw(String path, Map query, Object body, ContentType requestContentType) {
+        Map headers = keepAliveHeaders()
+        return client.execute('POST', cleanPath(path), query, ContentType.BINARY, requestContentType, body, headers, true)
     }
 
     def cleanPath(path) {
         def fullpath = "${path}"
-        // URIBuilder will try to "simplify" the url, so if there's double slashes it'll remove the first part of the uri purposefully
         if (!fullpath.startsWith('/')) {
             fullpath = "/${fullpath}"
         }
         return fullpath
     }
 
-    private def <T> T restWrapped(Method method, String path, Map query = null, responseType = ContentType.ANY,
-                                  def responseClass, ContentType requestContentType = ContentType.JSON, requestBody = null, Map addlHeaders = null, long contentLength = -1) {
-        def ret
+    private Map keepAliveHeaders() {
+        Map allHeaders = [:]
+        if (!isKeepAlive) {
+            allHeaders.put("Connection", "close")
+        }
+        return allHeaders
+    }
 
-        //TODO Ensure requestContentType is not null
-        def allHeaders = addlHeaders ? addlHeaders.clone() : [:]
-//        if (contentLength >= 0) {
-//            allHeaders << [(HTTP.CONTENT_LEN): contentLength]
-//        }
-
+    private def <T> T rest(String method, String path, Map query = null, responseType = ContentType.ANY,
+                           def responseClass, ContentType requestContentType = ContentType.JSON, requestBody = null, Map addlHeaders = null, long contentLength = -1) {
+        Map allHeaders = addlHeaders ? addlHeaders.clone() : [:]
         if (!isKeepAlive) {
             allHeaders.put("Connection", "close")
         }
 
-        // responseType will be used as the type to parse (XML, JSON, or Reader), it'll also create a header for Accept
-        // Artifactory typically only returns one type, so let's ANY align those two. The caller can then do the appropriate thing.
-        // Artifactory returns Content-Type: application/vnd.org.jfrog.artifactory.repositories.RepositoryDetailsList+json when ANT is used.
-        client.request(method, responseType) { req ->
-            // There might be a conflict with the getUri above, so lets be specific and typesafe
-            URIBuilder uriBuilder = delegate.uri
-            uriBuilder.path = cleanPath(path)
-            if (query) {
-                uriBuilder.query = query
-            }
-            headers.putAll(allHeaders)
-
-            if (requestBody) {
-                if (requestContentType == ContentType.JSON) {
-                    // Override JSON
-                    send ContentType.JSON, new JsonSlurper().parseText(requestBody)
-                } else {
-                    send requestContentType, requestBody
-                }
-            } else {
-                setRequestContentType(requestContentType)
-            }
-
-            response.success = { HttpResponse resp, slurped ->
-                if (responseClass == String || responseType == ContentType.TEXT) {
-                    // we overrode the parser to be just text, but oddly it returns an InputStreamReader instead of a String
-                    ret = slurped?.text
-                } else {
-                    ret = slurped // Will be type according to responseType
-                }
-            }
-
-            def statusCodes = ['400', '401', '402', '403', '404', '405', '409', '500', '501', '502',]
-
-            statusCodes.each {
-                response."$it" = { resp ->
-                    System.err.println "ERROR: ${resp.responseBase.getStatusLine()}"
-                    def body = resp.responseData
-                    if (body) {
-                        System.err.println "ERROR: ${body.text}"
-                    }
-
-                    def bodyJson = resp?.entity?.content?.getText()
-                    if (bodyJson) {
-                        System.err.println "ERROR: $bodyJson"
-                    }
-                    throw new HttpResponseException(resp)
-                }
-            }
+        Object body = requestBody
+        ContentType effectiveResponseType = responseType as ContentType
+        if (responseClass == String) {
+            effectiveResponseType = ContentType.TEXT
         }
-        ret
+
+        // Legacy RESTClient JSON path parsed String bodies then re-encoded; keep JSON strings as-is.
+        def result = client.execute(method, cleanPath(path), query, effectiveResponseType,
+                requestContentType ?: ContentType.JSON, body, allHeaders, false)
+
+        if (responseClass == String || effectiveResponseType == ContentType.TEXT) {
+            return (result instanceof String) ? (T) result : (T) result?.toString()
+        }
+        return (T) result
     }
 
     def build(File dockerFile, String image, String tag = "latest", boolean quiet = false, boolean removeTempContainers = false, boolean noCache, String networkMode = "bridge") {

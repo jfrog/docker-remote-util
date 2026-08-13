@@ -17,8 +17,8 @@
 package org.jfrog.util.docker
 
 import org.apache.http.client.HttpResponseException
-import groovyx.net.http.*
-import groovyx.net.http.HttpResponseDecorator
+import org.jfrog.util.docker.http.ContentType
+import org.jfrog.util.docker.http.DockerHttpResponse
 import org.jfrog.util.docker.configurations.CreateConfig
 import org.jfrog.util.docker.configurations.StartConfig
 import org.jfrog.util.docker.inspect.State
@@ -80,7 +80,7 @@ class DockerContainer {
                     this.createConfig ? this.createConfig.toJson() : null
             )
         } catch (HttpResponseException hre) {
-            if (hre.getResponse().getStatusLine().statusCode == 409) {
+            if (hre.statusCode == 409) {
                 String errorMessage = "Container with the name '$name' already exists"
                 if (throwsExceptionOnConflict) {
                     System.err.println errorMessage
@@ -168,10 +168,7 @@ class DockerContainer {
                     startConfig
             )
         } catch (HttpResponseException hre) {
-            System.err.println("Start container ERROR: ${hre.getMessage()}")
-            if (hre.response.data != null) {
-                System.err.println("Start container ERROR: ${hre.response.data.text}")
-            }
+            System.err.println("Start container ERROR: ${hre.message}")
             throw hre
         }
 
@@ -373,7 +370,7 @@ class DockerContainer {
             this.inspect()
             return true
         } catch (HttpResponseException hre) {
-            if (hre.response.getStatus() == 404) {
+            if (hre.statusCode == 404) {
                 return false
             } else {
                 throw hre
@@ -480,7 +477,7 @@ class DockerContainer {
      */
 
     File downloadFile(String fileToExtract, String destinationFolder = null) {
-        HttpResponseDecorator response
+        DockerHttpResponse response
         if (dockerClient.apiVersion >= "1.24") {
             response = downloadFileUsingArchive(fileToExtract, destinationFolder)
         } else {
@@ -499,32 +496,26 @@ class DockerContainer {
         return toReturn
     }
 
-    private HttpResponseDecorator uploadFileUsingArchive(byte[] compressed, String destinationFolder) {
-        return dockerClient.client.put(
-                path: "/containers/${id ? id : name}/archive",
-                query: [path: destinationFolder],
-                body: compressed,
-                requestContentType: ContentType.BINARY,
-                contentType: ContentType.BINARY
-        )
+    private DockerHttpResponse uploadFileUsingArchive(byte[] compressed, String destinationFolder) {
+        return dockerClient.putRaw(
+                "/containers/${id ? id : name}/archive",
+                [path: destinationFolder],
+                compressed,
+                ContentType.BINARY)
     }
 
-    private HttpResponseDecorator downloadFileUsingArchive(String fileToExtract, String destinationFolder = null) {
-        return dockerClient.client.get(
-                path: "/containers/${id ? id : name}/archive",
-                query: [path: fileToExtract],
-                requestContentType: ContentType.JSON,
-                contentType: ContentType.BINARY
-        )
+    private DockerHttpResponse downloadFileUsingArchive(String fileToExtract, String destinationFolder = null) {
+        return dockerClient.getRaw(
+                "/containers/${id ? id : name}/archive",
+                [path: fileToExtract])
     }
 
-    private HttpResponseDecorator downloadFileUsingCopy(String fileToExtract, String destinationFolder = null) {
-        return dockerClient.client.post(
-                path: "/containers/${id ? id : name}/copy",
-                body: [Resource: fileToExtract],
-                requestContentType: ContentType.JSON,
-                contentType: ContentType.BINARY
-        )
+    private DockerHttpResponse downloadFileUsingCopy(String fileToExtract, String destinationFolder = null) {
+        return dockerClient.postRaw(
+                "/containers/${id ? id : name}/copy",
+                null,
+                [Resource: fileToExtract],
+                ContentType.JSON)
     }
 
     /**

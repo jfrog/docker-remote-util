@@ -1,6 +1,6 @@
 package org.jfrog.util.docker
 
-import groovyx.net.http.HttpResponseException
+import org.apache.http.client.HttpResponseException
 import spock.lang.Shared
 import spock.lang.Specification
 
